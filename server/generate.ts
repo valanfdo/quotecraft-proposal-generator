@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { getVercelOidcToken } from "@vercel/oidc";
 import { z } from "zod";
 import { mockProposal } from "./mock.js";
 
@@ -100,7 +101,49 @@ export class GenerationError extends Error {
   }
 }
 
-let client: Anthropic | null = null;
+const GATEWAY_URL = "https://ai-gateway.vercel.sh";
+
+interface AiTarget {
+  client: Anthropic;
+  model: string;
+  gateway: boolean;
+}
+
+/**
+ * Pick how to reach Claude, in this order:
+ * 1. Vercel AI Gateway with AI_GATEWAY_API_KEY (any host).
+ * 2. Vercel AI Gateway with the project's OIDC token (deployed on Vercel, or locally after `vercel env pull`).
+ * 3. Anthropic API directly with ANTHROPIC_API_KEY.
+ * Clients are created per request because the Vercel OIDC token rotates.
+ */
+async function resolveTarget(env: Record<string, string | undefined>): Promise<AiTarget> {
+  const gateway = (apiKey: string): AiTarget => ({
+    client: new Anthropic({ apiKey, baseURL: GATEWAY_URL, timeout: 110_000 }),
+    model: "anthropic/claude-opus-5.5",
+    gateway: true,
+  });
+
+  if (env.AI_GATEWAY_API_KEY) return gateway(env.AI_GATEWAY_API_KEY);
+  if (env.VERCEL === "1") {
+    try {
+      return gateway(await getVercelOidcToken());
+    } catch {
+      /* no OIDC token available – fall through */
+    }
+  }
+  if (env.VERCEL_OIDC_TOKEN) return gateway(env.VERCEL_OIDC_TOKEN);
+  if (env.ANTHROPIC_API_KEY) {
+    return {
+      client: new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, timeout: 110_000 }),
+      model: "claude-opus-5-5",
+      gateway: false,
+    };
+  }
+  throw new GenerationError(
+    "No AI credentials found. Deploy on Vercel (uses AI Gateway automatically), run `vercel env pull` locally, or set AI_GATEWAY_API_KEY / ANTHROPIC_API_KEY.",
+    500,
+  );
+}
 
 export async function generateProposal(
   brief: BriefInput,
@@ -110,22 +153,16 @@ export async function generateProposal(
     await new Promise((r) => setTimeout(r, 2500));
     return mockProposal(brief);
   }
-  if (!env.ANTHROPIC_API_KEY) {
-    throw new GenerationError(
-      "No ANTHROPIC_API_KEY found. Add it to .env (local) or to the Vercel project's Environment Variables, then redeploy.",
-      500,
-    );
-  }
-  client ??= new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, timeout: 110_000 });
+  const { client, model, gateway } = await resolveTarget(env);
 
   // One automatic retry if the model output can't be parsed.
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
       const response = await client.beta.messages.parse({
-        model: "claude-opus-5-5",
+        model,
         max_tokens: 16000,
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
+        // Server-side refusal fallbacks are an Anthropic API feature; AI Gateway does its own provider failover.
+        ...(gateway ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
         output_config: {
           effort: "medium",
           format: betaZodOutputFormat(ProposalSchema),
@@ -146,7 +183,19 @@ export async function generateProposal(
     } catch (err) {
       if (err instanceof GenerationError) throw err;
       if (err instanceof Anthropic.AuthenticationError) {
-        throw new GenerationError("The API key in .env was rejected.", 401);
+        throw new GenerationError(
+          gateway ? "AI Gateway rejected the credentials (API key or Vercel OIDC token)." : "The Anthropic API key was rejected.",
+          401,
+        );
+      }
+      if (err instanceof Anthropic.APIError && err.status === 402) {
+        throw new GenerationError("The AI account is out of credits or over budget. Top up AI Gateway credits in Vercel.", 402);
+      }
+      if (err instanceof Anthropic.APIError && err.status === 403 && gateway) {
+        throw new GenerationError(
+          "AI Gateway needs a payment method on the Vercel team before free credits can be used (Vercel dashboard → AI Gateway).",
+          403,
+        );
       }
       if (err instanceof Anthropic.RateLimitError) {
         throw new GenerationError("Rate limited by the AI provider. Wait a moment and retry.", 429);
