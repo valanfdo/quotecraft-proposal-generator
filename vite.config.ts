@@ -1,6 +1,6 @@
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
-import { generateProposal, GenerationError, type BriefInput } from "./server/generate";
+import { generateProposal, GenerationError, type BriefInput } from "./server/generate.js";
 
 /** Serves POST /api/generate from the Vite dev server, keeping the API key server-side. */
 function apiPlugin(env: Record<string, string>): Plugin {

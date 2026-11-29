@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { mockProposal } from "./mock";
+import { mockProposal } from "./mock.js";
 
 export const ProposalSchema = z.object({
   sections: z.object({
