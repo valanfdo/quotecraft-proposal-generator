@@ -112,7 +112,7 @@ export async function generateProposal(
   }
   if (!env.ANTHROPIC_API_KEY) {
     throw new GenerationError(
-      "No ANTHROPIC_API_KEY found. Add it to the .env file and restart the server.",
+      "No ANTHROPIC_API_KEY found. Add it to .env (local) or to the Vercel project's Environment Variables, then redeploy.",
       500,
     );
   }
