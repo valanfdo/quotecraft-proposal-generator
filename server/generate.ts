@@ -153,6 +153,11 @@ export async function generateProposal(
     await new Promise((r) => setTimeout(r, 2500));
     return mockProposal(brief);
   }
+  const missing = (["consultancyName", "clientCompany", "contactName", "projectTitle", "callNotes", "currency", "startDate", "paymentTerms"] as const)
+    .filter((k) => typeof brief?.[k] !== "string" || !brief[k].trim());
+  if (missing.length || !(Number(brief?.price) > 0) || !(Number(brief?.durationWeeks) > 0)) {
+    throw new GenerationError("The brief is incomplete. Fill in all required fields and try again.", 400);
+  }
   const { client, model, gateway } = await resolveTarget(env);
 
   // One automatic retry if the model output can't be parsed.
