@@ -110,7 +110,7 @@ interface AiTarget {
 }
 
 /**
- * Pick how to reach Claude, in this order:
+ * Pick how to reach Claude. QUOTECRAFT_AI_PROVIDER=anthropic forces the direct Anthropic API; otherwise:
  * 1. Vercel AI Gateway with AI_GATEWAY_API_KEY (any host).
  * 2. Vercel AI Gateway with the project's OIDC token (deployed on Vercel, or locally after `vercel env pull`).
  * 3. Anthropic API directly with ANTHROPIC_API_KEY.
@@ -123,6 +123,19 @@ async function resolveTarget(env: Record<string, string | undefined>): Promise<A
     gateway: true,
   });
 
+  const direct = (apiKey: string): AiTarget => ({
+    client: new Anthropic({ apiKey, timeout: 110_000 }),
+    model: "claude-opus-5-5",
+    gateway: false,
+  });
+
+  // QUOTECRAFT_AI_PROVIDER=anthropic forces the direct Anthropic API; =gateway forces AI Gateway.
+  const provider = (env.QUOTECRAFT_AI_PROVIDER ?? "").toLowerCase();
+  if (provider === "anthropic") {
+    if (env.ANTHROPIC_API_KEY) return direct(env.ANTHROPIC_API_KEY);
+    throw new GenerationError("QUOTECRAFT_AI_PROVIDER is 'anthropic' but ANTHROPIC_API_KEY is not set.", 500);
+  }
+
   if (env.AI_GATEWAY_API_KEY) return gateway(env.AI_GATEWAY_API_KEY);
   if (env.VERCEL === "1") {
     try {
@@ -132,13 +145,7 @@ async function resolveTarget(env: Record<string, string | undefined>): Promise<A
     }
   }
   if (env.VERCEL_OIDC_TOKEN) return gateway(env.VERCEL_OIDC_TOKEN);
-  if (env.ANTHROPIC_API_KEY) {
-    return {
-      client: new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, timeout: 110_000 }),
-      model: "claude-opus-5-5",
-      gateway: false,
-    };
-  }
+  if (env.ANTHROPIC_API_KEY) return direct(env.ANTHROPIC_API_KEY);
   throw new GenerationError(
     "No AI credentials found. Deploy on Vercel (uses AI Gateway automatically), run `vercel env pull` locally, or set AI_GATEWAY_API_KEY / ANTHROPIC_API_KEY.",
     500,
@@ -211,6 +218,9 @@ export async function generateProposal(
       }
       if (err instanceof Anthropic.APIConnectionTimeoutError) {
         throw new GenerationError("The AI took too long to respond.", 504);
+      }
+      if (err instanceof Anthropic.APIError && /credit balance is too low/i.test(err.message)) {
+        throw new GenerationError("The Anthropic account is out of API credits. Add credits at platform.claude.com → Billing.", 402);
       }
       if (err instanceof Anthropic.APIError) {
         throw new GenerationError(`AI error: ${err.message}`, 502);
