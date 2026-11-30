@@ -197,8 +197,12 @@ export async function generateProposal(
         throw new GenerationError("The AI account is out of credits or over budget. Top up AI Gateway credits in Vercel.", 402);
       }
       if (err instanceof Anthropic.APIError && err.status === 403 && gateway) {
+        // Surface the gateway's own reason (e.g. card verification, or a model not on the free tier).
+        const reason = (err.error as { error?: { message?: string } } | undefined)?.error?.message;
         throw new GenerationError(
-          "AI Gateway needs a payment method on the Vercel team before free credits can be used (Vercel dashboard → AI Gateway).",
+          reason
+            ? `AI Gateway: ${reason.replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim()} (Vercel dashboard → AI Gateway)`
+            : "AI Gateway refused the request. Check credits and payment method in Vercel → AI Gateway.",
           403,
         );
       }
