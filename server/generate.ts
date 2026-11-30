@@ -112,8 +112,8 @@ interface AiTarget {
 /**
  * Pick how to reach Claude. QUOTECRAFT_AI_PROVIDER=anthropic forces the direct Anthropic API; otherwise:
  * 1. Vercel AI Gateway with AI_GATEWAY_API_KEY (any host).
- * 2. Vercel AI Gateway with the project's OIDC token (deployed on Vercel, or locally after `vercel env pull`).
- * 3. Anthropic API directly with ANTHROPIC_API_KEY.
+ * 2. Anthropic API directly with ANTHROPIC_API_KEY.
+ * 3. Vercel AI Gateway with the project's OIDC token (deployed on Vercel, or locally after `vercel env pull`).
  * Clients are created per request because the Vercel OIDC token rotates.
  */
 async function resolveTarget(env: Record<string, string | undefined>): Promise<AiTarget> {
@@ -138,6 +138,8 @@ async function resolveTarget(env: Record<string, string | undefined>): Promise<A
   }
 
   if (env.AI_GATEWAY_API_KEY) return gateway(env.AI_GATEWAY_API_KEY);
+  // An explicit Anthropic key wins over the implicit Vercel OIDC token.
+  if (env.ANTHROPIC_API_KEY && provider !== "gateway") return direct(env.ANTHROPIC_API_KEY);
   if (env.VERCEL === "1") {
     try {
       return gateway(await getVercelOidcToken());
