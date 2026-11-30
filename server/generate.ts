@@ -124,7 +124,8 @@ async function resolveTarget(env: Record<string, string | undefined>): Promise<A
   });
 
   const direct = (apiKey: string): AiTarget => ({
-    client: new Anthropic({ apiKey, timeout: 110_000 }),
+    // Trim and strip quotes: keys pasted into dashboards often carry a stray space, newline or quote.
+    client: new Anthropic({ apiKey: apiKey.trim().replace(/^["']|["']$/g, ""), timeout: 110_000 }),
     model: "claude-opus-5-5",
     gateway: false,
   });
